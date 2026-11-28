@@ -226,7 +226,13 @@ export default function AIPlanPage() {
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const pendingHandoffSentRef = useRef(false)
 
-  const { accounts, expenses, goals, savings, sips, debts, income, user } = useFinanceData()
+  const { accounts, expenses, hasMoreExpenses, loadAllExpenses, goals, savings, sips, debts, income, user } = useFinanceData()
+
+  useEffect(() => {
+    if (hasMoreExpenses) {
+      void loadAllExpenses()
+    }
+  }, [hasMoreExpenses])
 
   const localData = useMemo(
     () => ({ accounts, expenses, goals, savings, sips, debts, income }),

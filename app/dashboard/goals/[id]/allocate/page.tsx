@@ -39,7 +39,13 @@ export default function AllocateSavingsPage({
 }) {
   const { id } = use(params)
   const router = useRouter()
-  const { goals, savings, apps, providers, updateGoal, expenses } = useFinanceData()
+  const { goals, savings, apps, providers, updateGoal, expenses, hasMoreExpenses, loadAllExpenses } = useFinanceData()
+
+  useEffect(() => {
+    if (hasMoreExpenses) {
+      void loadAllExpenses()
+    }
+  }, [hasMoreExpenses])
 
   const goal = goals.find((g) => g.id === id)
 

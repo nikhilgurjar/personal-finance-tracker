@@ -12,7 +12,13 @@ import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, Legend, Cart
 import { useState, useEffect } from "react"
 
 export default function OverviewPage() {
-  const { accounts, expenses, goals, savings, user, income, sips, isDemo } = useFinanceData()
+  const { accounts, expenses, hasMoreExpenses, loadAllExpenses, goals, savings, user, income, sips, isDemo } = useFinanceData()
+
+  useEffect(() => {
+    if (hasMoreExpenses) {
+      void loadAllExpenses()
+    }
+  }, [hasMoreExpenses])
   const [greeting, setGreeting] = useState("Good morning")
 
   useEffect(() => {

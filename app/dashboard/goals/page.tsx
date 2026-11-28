@@ -20,7 +20,7 @@ import {
 } from "lucide-react"
 import { GoalForm } from "@/components/forms/goal-form"
 import { useFinanceData, Goal, Saving } from "@/hooks/use-finance-data"
-import { useState } from "react"
+import { useState, useEffect } from "react"
 import { safeNumber, formatCurrency } from "@/lib/utils"
 import { getGoalProgress, getFundingSourceLabel } from "@/lib/goalProgress"
 import { suggestLiquidation, type LiquidationSuggestion } from "@/lib/smart-liquidation"
@@ -38,7 +38,13 @@ import Link from "next/link"
 
 export default function GoalsPage() {
   const router = useRouter()
-  const { goals, updateGoal, deleteGoal, savings, apps, providers, expenses, executeSmartLiquidation, addExpense } = useFinanceData()
+  const { goals, updateGoal, deleteGoal, savings, apps, providers, expenses, hasMoreExpenses, loadAllExpenses, executeSmartLiquidation, addExpense } = useFinanceData()
+
+  useEffect(() => {
+    if (hasMoreExpenses) {
+      void loadAllExpenses()
+    }
+  }, [hasMoreExpenses])
   const [editingGoal, setEditingGoal] = useState<Goal | null>(null)
   const [formOpen, setFormOpen] = useState(false)
 
@@ -431,10 +437,11 @@ export default function GoalsPage() {
                   </div>
 
                   <div className="space-y-1">
-                    <Progress value={Math.round((netSaved / selectedGoal.target) * 100)} className="h-2.5" />
+                    <Progress value={pct} className="h-2.5" />
                     <div className="flex justify-between text-[9px] font-bold text-muted-foreground uppercase tracking-wider">
                       <span>{basePct}% Base Cash</span>
                       <span>{backingPct}% Asset Backing</span>
+                      {spentPct > 0 && <span className="text-rose-500">{spentPct}% Spent</span>}
                     </div>
                   </div>
                 </div>

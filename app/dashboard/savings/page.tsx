@@ -14,7 +14,7 @@ import { AreaChart, Area, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianG
 import { SavingsForm } from "@/components/forms/savings-form"
 import { useFinanceData, Saving, Goal } from "@/hooks/use-finance-data"
 import { getGoalProgress } from "@/lib/goalProgress"
-import { useState, useMemo } from "react"
+import { useState, useMemo, useEffect } from "react"
 import { safeNumber, formatCurrency } from "@/lib/utils"
 import { Input } from "@/components/ui/input"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
@@ -155,7 +155,13 @@ const getMaturityStatus = (maturityDate?: string, active?: boolean) => {
 
 export default function SavingsPage() {
   const router = useRouter()
-  const { savings, deleteSaving, updateSaving, addSavingTransaction, apps, addApp, providers, addProvider, goals, expenses, savingTransactions, isDemo } = useFinanceData()
+  const { savings, deleteSaving, updateSaving, addSavingTransaction, apps, addApp, providers, addProvider, goals, expenses, hasMoreExpenses, loadAllExpenses, savingTransactions, isDemo } = useFinanceData()
+
+  useEffect(() => {
+    if (hasMoreExpenses) {
+      void loadAllExpenses()
+    }
+  }, [hasMoreExpenses])
   const [editingSaving, setEditingSaving] = useState<Saving | null>(null)
   const [formOpen, setFormOpen] = useState(false)
 

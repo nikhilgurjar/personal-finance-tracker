@@ -1,5 +1,5 @@
 import type { Expense, Goal, Saving } from "@/hooks/use-finance-data"
-import { safeNumber } from "@/lib/utils"
+import { safeNumber } from "./utils"
 
 export interface GoalBackingItem {
   saving: Saving
