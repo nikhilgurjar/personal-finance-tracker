@@ -8,7 +8,7 @@ import { Badge } from "@/components/ui/badge"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Separator } from "@/components/ui/separator"
 import { SAVINGS_HISTORY, SAVINGS_TYPES } from "@/constants/finance"
-import { Plus, TrendingUp, CalendarDays, Edit2, Trash2, Shield, Building, AppWindow as AppIcon, ArrowUpDown, ChevronLeft, ChevronRight, Info, PiggyBank, Target, ShieldAlert, Clock, Sparkles } from "lucide-react"
+import { Plus, TrendingUp, CalendarDays, Edit2, Trash2, Shield, Building, AppWindow as AppIcon, ArrowUpDown, ChevronLeft, ChevronRight, Info, PiggyBank, Target, ShieldAlert, Clock, Sparkles, Ban } from "lucide-react"
 import { AreaChart, Area, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid, PieChart, Pie, Cell, Legend } from "recharts"
 import { SavingsForm } from "@/components/forms/savings-form"
 import { useFinanceData, Saving, Goal } from "@/hooks/use-finance-data"
@@ -119,9 +119,42 @@ const matchesActiveFilter = (sav: Saving, filter: string): boolean => {
   return true
 }
 
+const getMaturityStatus = (maturityDate?: string, active?: boolean) => {
+  if (active === false) {
+    return {
+      label: "Broken / Closed",
+      className: "bg-muted/80 text-muted-foreground border-border/60",
+    }
+  }
+  if (!maturityDate) return null
+  const days = Math.ceil((new Date(maturityDate).getTime() - Date.now()) / 86400000)
+  if (days < 0) {
+    return {
+      label: `🔴 Matured (${Math.abs(days)}d ago)`,
+      className: "bg-rose-500/10 text-rose-600 dark:text-rose-400 border-rose-500/20",
+    }
+  }
+  if (days <= 30) {
+    return {
+      label: `🔴 Matures in ${days}d`,
+      className: "bg-rose-500/10 text-rose-600 dark:text-rose-400 border-rose-500/20",
+    }
+  }
+  if (days <= 90) {
+    return {
+      label: `🟡 Matures in ${days}d`,
+      className: "bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/20",
+    }
+  }
+  return {
+    label: `🟢 Matures ${new Date(maturityDate).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" })}`,
+    className: "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border-emerald-500/20",
+  }
+}
+
 export default function SavingsPage() {
   const router = useRouter()
-  const { savings, deleteSaving, apps, addApp, providers, addProvider, goals, expenses, savingTransactions, isDemo } = useFinanceData()
+  const { savings, deleteSaving, updateSaving, addSavingTransaction, apps, addApp, providers, addProvider, goals, expenses, savingTransactions, isDemo } = useFinanceData()
   const [editingSaving, setEditingSaving] = useState<Saving | null>(null)
   const [formOpen, setFormOpen] = useState(false)
 
@@ -205,6 +238,24 @@ export default function SavingsPage() {
       )
       setOptimizerOpen(true)
     }
+  }
+
+  const handleMarkBroken = async (sav: Saving) => {
+    if (!confirm(`Mark "${sav.name}" as broken / closed? This will deactivate it and log a ledger event.`)) {
+      return
+    }
+    await updateSaving(sav.id, { active: false })
+    await addSavingTransaction({
+      savingId: sav.id,
+      date: new Date().toISOString(),
+      type: "TRANSFERRED",
+      amount: sav.amount,
+      balanceAfter: sav.amount,
+      metadata: JSON.stringify({
+        reason: "fd_broken",
+        account_number: sav.account_number,
+      }),
+    })
   }
 
   const getSavingsGoalIds = (sav: Saving) => {
@@ -528,6 +579,28 @@ export default function SavingsPage() {
                                       <span>·</span>
                                       <span>🏦 {matchedProvider}</span>
                                     </div>
+                                    {(sav.account_number || sav.maturity_date || sav.active === false) && (() => {
+                                      const maturity = getMaturityStatus(sav.maturity_date, sav.active)
+                                      return (
+                                        <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
+                                          {sav.account_number && (
+                                            <Badge variant="outline" className="font-mono text-[10px] py-0 px-1.5 bg-muted/50 text-foreground border-border/60">
+                                              #{sav.account_number}
+                                            </Badge>
+                                          )}
+                                          {sav.interest_rate ? (
+                                            <Badge variant="outline" className="text-[10px] py-0 px-1.5 bg-muted/40 text-muted-foreground border-border/50">
+                                              {sav.interest_rate}% p.a.
+                                            </Badge>
+                                          ) : null}
+                                          {maturity && (
+                                            <Badge variant="outline" className={`text-[10px] font-semibold py-0 px-1.5 border ${maturity.className}`}>
+                                              {maturity.label}
+                                            </Badge>
+                                          )}
+                                        </div>
+                                      )
+                                    })()}
                                   </div>
                                 </div>
                                 <div className="text-right shrink-0">
@@ -566,6 +639,17 @@ export default function SavingsPage() {
                                     <Info className="h-3.5 w-3.5 mr-1" />
                                     Details
                                   </Button>
+                                  {(sav.type === "fd" || sav.type === "rd") && sav.active !== false && (
+                                    <Button
+                                      variant="ghost"
+                                      size="icon-xs"
+                                      className="h-7 w-7 text-muted-foreground hover:text-amber-600"
+                                      onClick={() => handleMarkBroken(sav)}
+                                      title="Mark as Broken / Closed"
+                                    >
+                                      <Ban className="h-3.5 w-3.5" />
+                                    </Button>
+                                  )}
                                   <Button
                                     variant="ghost"
                                     size="icon-xs"
@@ -639,6 +723,28 @@ export default function SavingsPage() {
                                       <span className="text-lg">{typeIcon}</span>
                                       <div>
                                         <p className="font-bold text-xs">{sav.name}</p>
+                                        {(sav.account_number || sav.maturity_date || sav.active === false) && (() => {
+                                          const maturity = getMaturityStatus(sav.maturity_date, sav.active)
+                                          return (
+                                            <div className="flex flex-wrap items-center gap-1 mt-1">
+                                              {sav.account_number && (
+                                                <Badge variant="outline" className="font-mono text-[9px] py-0 px-1 bg-muted/50 text-foreground border-border/60">
+                                                  #{sav.account_number}
+                                                </Badge>
+                                              )}
+                                              {sav.interest_rate ? (
+                                                <Badge variant="outline" className="text-[9px] py-0 px-1 bg-muted/40 text-muted-foreground border-border/50">
+                                                  {sav.interest_rate}%
+                                                </Badge>
+                                              ) : null}
+                                              {maturity && (
+                                                <Badge variant="outline" className={`text-[9px] font-semibold py-0 px-1 border ${maturity.className}`}>
+                                                  {maturity.label}
+                                                </Badge>
+                                              )}
+                                            </div>
+                                          )
+                                        })()}
                                         {getSavingsGoalIds(sav).length > 0 && (
                                           <div className="flex flex-wrap gap-1 mt-1">
                                             {getSavingsGoalIds(sav).map((gid) => {
@@ -677,6 +783,16 @@ export default function SavingsPage() {
                                       >
                                         <Info className="h-3.5 w-3.5 text-primary" />
                                       </Button>
+                                      {(sav.type === "fd" || sav.type === "rd") && sav.active !== false && (
+                                        <Button
+                                          variant="ghost"
+                                          size="icon-xs"
+                                          onClick={() => handleMarkBroken(sav)}
+                                          title="Mark as Broken / Closed"
+                                        >
+                                          <Ban className="h-3 w-3 text-muted-foreground hover:text-amber-600" />
+                                        </Button>
+                                      )}
                                       <Button
                                         variant="ghost"
                                         size="icon-xs"
@@ -1207,6 +1323,33 @@ export default function SavingsPage() {
                       <p className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider">Institution / Fund House</p>
                       <p className="text-xs font-semibold mt-1">🏦 {matchedProvider}</p>
                     </div>
+                    {selectedSaving.account_number && (
+                      <div>
+                        <p className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider">Account / Certificate No.</p>
+                        <p className="text-xs font-mono font-semibold mt-1">#{selectedSaving.account_number}</p>
+                      </div>
+                    )}
+                    {selectedSaving.maturity_date && (() => {
+                      const maturity = getMaturityStatus(selectedSaving.maturity_date, selectedSaving.active)
+                      return (
+                        <div>
+                          <p className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider">Maturity Date</p>
+                          <div className="mt-1">
+                            {maturity && (
+                              <Badge variant="outline" className={`text-[10px] font-semibold py-0.5 px-1.5 border ${maturity.className}`}>
+                                {maturity.label}
+                              </Badge>
+                            )}
+                          </div>
+                        </div>
+                      )
+                    })()}
+                    {selectedSaving.interest_rate ? (
+                      <div>
+                        <p className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider">Interest Rate</p>
+                        <p className="text-xs font-semibold mt-1">{selectedSaving.interest_rate}% p.a.</p>
+                      </div>
+                    ) : null}
                   </div>
                 </div>
 
@@ -1276,6 +1419,13 @@ export default function SavingsPage() {
                                         if (tx.type === "SWAPPED_IN") {
                                           return <p className="text-[9px] text-muted-foreground/70 font-medium">Funding swap for {toGoal?.name ?? "goal"}. Paired with {pairedSaving?.name ?? "asset"}.</p>
                                         }
+                                      }
+                                      if (meta.reason === "fd_broken") {
+                                        return (
+                                          <p className="text-[9px] text-muted-foreground/70 font-medium">
+                                            Marked as broken / closed{meta.account_number ? ` (#${meta.account_number})` : ""}
+                                          </p>
+                                        )
                                       }
                                       return null
                                     } catch { return <p className="text-[9px] text-muted-foreground/70">{String(tx.metadata).slice(0, 40)}</p> }

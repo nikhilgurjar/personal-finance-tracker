@@ -51,7 +51,7 @@ export default function IncomePage() {
     for (let i = count - 1; i >= 0; i--) {
       const d = new Date(now.getFullYear(), now.getMonth() - i, 1)
       const monthStr = d.toLocaleString("default", { month: "short" })
-      const yearMonth = d.toISOString().substring(0, 7) // "YYYY-MM"
+      const yearMonth = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`
       list.push({ month: monthStr, key: yearMonth, income: 0 })
     }
     return list

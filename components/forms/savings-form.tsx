@@ -33,6 +33,9 @@ const schema = z.object({
   frequency:    z.string().optional(),
   tenure_months: z.coerce.number().min(0).optional(),
   tenure_days:   z.coerce.number().min(0).optional(),
+  account_number: z.string().optional(),
+  maturity_date:  z.string().optional(),
+  interest_rate:  z.coerce.number().min(0).max(100).optional(),
 })
 
 type FormValues = z.infer<typeof schema>
@@ -59,6 +62,7 @@ export function SavingsForm({ initialData, triggerButton, open: controlledOpen, 
       name: "", owner: "John Doe", type: "mf", app: "",
       provider: "", amount: 0, frequency: "One-time",
       tenure_months: 0, tenure_days: 0,
+      account_number: "", maturity_date: "", interest_rate: 0,
     },
   })
 
@@ -80,6 +84,9 @@ export function SavingsForm({ initialData, triggerButton, open: controlledOpen, 
         frequency: "One-time",
         tenure_months: initialData.tenure_months || 0,
         tenure_days: initialData.tenure_days || 0,
+        account_number: initialData.account_number || "",
+        maturity_date: initialData.maturity_date || "",
+        interest_rate: initialData.interest_rate || 0,
       })
       setLinkedGoals(initialData.linkedGoals || [])
     } else if (!initialData && open) {
@@ -95,6 +102,9 @@ export function SavingsForm({ initialData, triggerButton, open: controlledOpen, 
         frequency: "One-time",
         tenure_months: 0,
         tenure_days: 0,
+        account_number: "",
+        maturity_date: "",
+        interest_rate: 0,
       })
       setLinkedGoals([])
     }
@@ -132,6 +142,9 @@ export function SavingsForm({ initialData, triggerButton, open: controlledOpen, 
       active: true,
       tenure_months: values.tenure_months,
       tenure_days: values.tenure_days,
+      account_number: values.account_number?.trim() || undefined,
+      maturity_date: values.maturity_date || undefined,
+      interest_rate: values.interest_rate && values.interest_rate > 0 ? values.interest_rate : undefined,
     }
 
     if (initialData) {
@@ -218,22 +231,57 @@ export function SavingsForm({ initialData, triggerButton, open: controlledOpen, 
             </div>
 
             {(watchType === "fd" || watchType === "rd") && (
-              <div className="grid grid-cols-2 gap-4">
-                <FormField control={form.control as any} name="tenure_months" render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>Tenure (Months)</FormLabel>
-                    <FormControl>
-                      <Input type="number" placeholder="0" {...field} />
-                    </FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )} />
+              <div className="space-y-3 rounded-xl border border-border/70 bg-muted/30 p-3">
+                <p className="text-xs font-semibold text-foreground">🔒 FD / RD Details</p>
+                <div className="grid grid-cols-2 gap-3">
+                  <FormField control={form.control as any} name="tenure_months" render={({ field }) => (
+                    <FormItem>
+                      <FormLabel className="text-xs">Tenure (Months)</FormLabel>
+                      <FormControl>
+                        <Input type="number" placeholder="0" {...field} />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )} />
 
-                <FormField control={form.control as any} name="tenure_days" render={({ field }) => (
+                  <FormField control={form.control as any} name="tenure_days" render={({ field }) => (
+                    <FormItem>
+                      <FormLabel className="text-xs">Tenure (Days)</FormLabel>
+                      <FormControl>
+                        <Input type="number" placeholder="0" {...field} />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )} />
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <FormField control={form.control as any} name="account_number" render={({ field }) => (
+                    <FormItem>
+                      <FormLabel className="text-xs">Account / Certificate No.</FormLabel>
+                      <FormControl>
+                        <Input placeholder="e.g. FD/2026/0038271" className="font-mono text-xs" {...field} />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )} />
+
+                  <FormField control={form.control as any} name="maturity_date" render={({ field }) => (
+                    <FormItem>
+                      <FormLabel className="text-xs">Maturity Date</FormLabel>
+                      <FormControl>
+                        <Input type="date" className="text-xs" {...field} />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )} />
+                </div>
+
+                <FormField control={form.control as any} name="interest_rate" render={({ field }) => (
                   <FormItem>
-                    <FormLabel>Tenure (Days)</FormLabel>
+                    <FormLabel className="text-xs">Interest Rate (% p.a.)</FormLabel>
                     <FormControl>
-                      <Input type="number" placeholder="0" {...field} />
+                      <Input type="number" step="0.01" placeholder="e.g. 7.25" {...field} />
                     </FormControl>
                     <FormMessage />
                   </FormItem>

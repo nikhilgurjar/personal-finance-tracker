@@ -57,6 +57,11 @@ export interface AccountTransaction {
   metadata?: string
 }
 
+export interface FundingSource {
+  savingId: string   // "base_cash" | saving.id
+  amount: number     // amount funded from this source
+}
+
 export interface Expense {
   id: string
   date: string
@@ -67,6 +72,7 @@ export interface Expense {
   goalId?: string
   goalName?: string
   fundingSourceId?: string
+  fundingSources?: FundingSource[]
   linkedIncomeId?: string
 }
 
@@ -101,6 +107,9 @@ export interface Saving {
   active?: boolean
   tenure_months?: number
   tenure_days?: number
+  account_number?: string
+  maturity_date?: string
+  interest_rate?: number
 }
 
 export interface SavingTransaction {
@@ -790,28 +799,7 @@ export function FinanceDataProvider({ children }: { children: React.ReactNode })
 
     // Adjust linked goal or saving if present
     if (exp.goalId) {
-      if (exp.fundingSourceId && exp.fundingSourceId !== "base_cash") {
-        // Deduct from a specific Saving
-        const saving = savings.find((s) => s.id === exp.fundingSourceId)
-        if (saving) {
-          const newAmount = Math.max(0, saving.amount - exp.amount)
-          await updateSaving(saving.id, { amount: newAmount })
-          await addSavingTransaction({
-            savingId: saving.id,
-            date: new Date().toISOString(),
-            type: "EXPENSE_DEDUCTION",
-            amount: exp.amount,
-            balanceAfter: newAmount,
-            metadata: JSON.stringify({ expenseId: id, goalId: exp.goalId }),
-          })
-        }
-      } else {
-        // Default behavior: deduct from base cash
-        const goal = goals.find((g) => g.id === exp.goalId)
-        if (goal) {
-          await updateGoal(goal.id, { current: Math.max(0, (goal.current || 0) - exp.amount) })
-        }
-      }
+      await applyExpenseFunding(newExp, id)
     }
   }
 
@@ -843,16 +831,19 @@ export function FinanceDataProvider({ children }: { children: React.ReactNode })
 
     for (const exp of newExps) {
       if (exp.goalId) {
-        if (exp.fundingSourceId && exp.fundingSourceId !== "base_cash") {
-          accumulatedSavingDeductions.set(
-            exp.fundingSourceId,
-            (accumulatedSavingDeductions.get(exp.fundingSourceId) || 0) + exp.amount
-          );
-        } else {
-          accumulatedGoalDeductions.set(
-            exp.goalId,
-            (accumulatedGoalDeductions.get(exp.goalId) || 0) + exp.amount
-          );
+        const sources = getExpenseFundingSources(exp);
+        for (const src of sources) {
+          if (src.savingId !== "base_cash") {
+            accumulatedSavingDeductions.set(
+              src.savingId,
+              (accumulatedSavingDeductions.get(src.savingId) || 0) + src.amount
+            );
+          } else {
+            accumulatedGoalDeductions.set(
+              exp.goalId,
+              (accumulatedGoalDeductions.get(exp.goalId) || 0) + src.amount
+            );
+          }
         }
       }
     }
@@ -881,30 +872,37 @@ export function FinanceDataProvider({ children }: { children: React.ReactNode })
     }
   }
 
-  const isSavingFunded = (fundingSourceId?: string) =>
-    Boolean(fundingSourceId && fundingSourceId !== "base_cash")
+  const getExpenseFundingSources = (exp: Expense): FundingSource[] => {
+    if (!exp.goalId) return []
+    if (exp.fundingSources && exp.fundingSources.length > 0) {
+      return exp.fundingSources
+    }
+    return [{ savingId: exp.fundingSourceId || "base_cash", amount: exp.amount }]
+  }
 
   const restoreExpenseFunding = async (exp: Expense) => {
     if (!exp.goalId) return
 
-    if (isSavingFunded(exp.fundingSourceId)) {
-      const saving = savings.find((s) => s.id === exp.fundingSourceId)
-      if (saving) {
-        const newAmount = saving.amount + exp.amount
-        await updateSaving(saving.id, { amount: newAmount })
-        await addSavingTransaction({
-          savingId: saving.id,
-          date: new Date().toISOString(),
-          type: "EXPENSE_REVERSED",
-          amount: exp.amount,
-          balanceAfter: newAmount,
-          metadata: JSON.stringify({ expenseId: exp.id, goalId: exp.goalId, reason: "expense_update" }),
-        })
-      }
-    } else {
-      const goal = goals.find((g) => g.id === exp.goalId)
-      if (goal) {
-        await updateGoal(goal.id, { current: (goal.current || 0) + exp.amount })
+    for (const src of getExpenseFundingSources(exp)) {
+      if (src.savingId !== "base_cash") {
+        const saving = savings.find((s) => s.id === src.savingId)
+        if (saving) {
+          const newAmount = saving.amount + src.amount
+          await updateSaving(saving.id, { amount: newAmount })
+          await addSavingTransaction({
+            savingId: saving.id,
+            date: new Date().toISOString(),
+            type: "EXPENSE_REVERSED",
+            amount: src.amount,
+            balanceAfter: newAmount,
+            metadata: JSON.stringify({ expenseId: exp.id, goalId: exp.goalId, reason: "expense_update" }),
+          })
+        }
+      } else {
+        const goal = goals.find((g) => g.id === exp.goalId)
+        if (goal) {
+          await updateGoal(goal.id, { current: (goal.current || 0) + src.amount })
+        }
       }
     }
   }
@@ -912,24 +910,26 @@ export function FinanceDataProvider({ children }: { children: React.ReactNode })
   const applyExpenseFunding = async (exp: Expense, expenseId: string) => {
     if (!exp.goalId) return
 
-    if (isSavingFunded(exp.fundingSourceId)) {
-      const saving = savings.find((s) => s.id === exp.fundingSourceId)
-      if (saving) {
-        const newAmount = Math.max(0, saving.amount - exp.amount)
-        await updateSaving(saving.id, { amount: newAmount })
-        await addSavingTransaction({
-          savingId: saving.id,
-          date: new Date().toISOString(),
-          type: "EXPENSE_DEDUCTION",
-          amount: exp.amount,
-          balanceAfter: newAmount,
-          metadata: JSON.stringify({ expenseId, goalId: exp.goalId }),
-        })
-      }
-    } else {
-      const goal = goals.find((g) => g.id === exp.goalId)
-      if (goal) {
-        await updateGoal(goal.id, { current: Math.max(0, (goal.current || 0) - exp.amount) })
+    for (const src of getExpenseFundingSources(exp)) {
+      if (src.savingId !== "base_cash") {
+        const saving = savings.find((s) => s.id === src.savingId)
+        if (saving) {
+          const newAmount = Math.max(0, saving.amount - src.amount)
+          await updateSaving(saving.id, { amount: newAmount })
+          await addSavingTransaction({
+            savingId: saving.id,
+            date: new Date().toISOString(),
+            type: "EXPENSE_DEDUCTION",
+            amount: src.amount,
+            balanceAfter: newAmount,
+            metadata: JSON.stringify({ expenseId, goalId: exp.goalId }),
+          })
+        }
+      } else {
+        const goal = goals.find((g) => g.id === exp.goalId)
+        if (goal) {
+          await updateGoal(goal.id, { current: Math.max(0, (goal.current || 0) - src.amount) })
+        }
       }
     }
   }
@@ -947,7 +947,9 @@ export function FinanceDataProvider({ children }: { children: React.ReactNode })
     if (oldExp) {
       const merged: Expense = { ...oldExp, ...exp }
       const fundingChanged =
-        exp.fundingSourceId !== undefined && exp.fundingSourceId !== oldExp.fundingSourceId
+        (exp.fundingSourceId !== undefined && exp.fundingSourceId !== oldExp.fundingSourceId) ||
+        (exp.fundingSources !== undefined &&
+          JSON.stringify(exp.fundingSources) !== JSON.stringify(oldExp.fundingSources))
       const goalChanged = exp.goalId !== undefined && exp.goalId !== oldExp.goalId
       const amountChanged = exp.amount !== undefined && exp.amount !== oldExp.amount
 
@@ -970,26 +972,7 @@ export function FinanceDataProvider({ children }: { children: React.ReactNode })
 
     // Restore goal budget or saving if expense was linked
     if (exp && exp.goalId) {
-      if (exp.fundingSourceId && exp.fundingSourceId !== "base_cash") {
-        const saving = savings.find((s) => s.id === exp.fundingSourceId)
-        if (saving) {
-          const newAmount = saving.amount + exp.amount
-          await updateSaving(saving.id, { amount: newAmount })
-          await addSavingTransaction({
-            savingId: saving.id,
-            date: new Date().toISOString(),
-            type: "EXPENSE_REVERSED",
-            amount: exp.amount,
-            balanceAfter: newAmount,
-            metadata: JSON.stringify({ expenseId: id, goalId: exp.goalId }),
-          })
-        }
-      } else {
-        const goal = goals.find((g) => g.id === exp.goalId)
-        if (goal) {
-          await updateGoal(goal.id, { current: (goal.current || 0) + exp.amount })
-        }
-      }
+      await restoreExpenseFunding(exp)
     }
   }
 

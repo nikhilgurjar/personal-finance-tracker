@@ -17,10 +17,10 @@ import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
 import { Button } from "@/components/ui/button"
 import { EXPENSE_CATEGORIES } from "@/constants/finance"
-import { useFinanceData, Expense } from "@/hooks/use-finance-data"
-import { formatCurrency } from "@/lib/utils"
-import { useState, useEffect } from "react"
-import { Plus } from "lucide-react"
+import { useFinanceData, Expense, FundingSource } from "@/hooks/use-finance-data"
+import { formatCurrency, safeNumber } from "@/lib/utils"
+import { useState, useEffect, useMemo } from "react"
+import { Plus, Trash2, Sparkles, CheckCircle2, AlertTriangle } from "lucide-react"
 
 const schema = z.object({
   date:     z.string().min(1, "Date is required"),
@@ -48,6 +48,8 @@ export function ExpenseForm({ initialData, triggerButton, open: controlledOpen, 
   const setOpen = isControlled ? controlledOnOpenChange : setLocalOpen
 
   const { addExpense, updateExpense, accounts, goals, savings } = useFinanceData()
+  const [fundingSplits, setFundingSplits] = useState<FundingSource[]>([])
+  const [splitError, setSplitError] = useState<string | null>(null)
 
   const form = useForm<FormValues>({
     resolver: zodResolver(schema as any),
@@ -63,8 +65,26 @@ export function ExpenseForm({ initialData, triggerButton, open: controlledOpen, 
   })
 
   const watchGoalId = form.watch("goalId")
+  const watchAmount = form.watch("amount")
+
+  const selectedGoal = useMemo(
+    () => goals.find((g) => g.id === watchGoalId),
+    [goals, watchGoalId]
+  )
+
+  const linkedSavings = useMemo(() => {
+    if (!selectedGoal || !watchGoalId || watchGoalId === "none") return []
+    return savings.filter(
+      (s) =>
+        s.active !== false &&
+        (s.linkedGoals?.includes(watchGoalId) ||
+          selectedGoal.savings_ids?.includes(s.id) ||
+          selectedGoal.savings_allocations?.some((a) => a.id === s.id))
+    )
+  }, [selectedGoal, watchGoalId, savings])
 
   useEffect(() => {
+    setSplitError(null)
     if (initialData && open) {
       form.reset({
         date: initialData.date,
@@ -75,6 +95,18 @@ export function ExpenseForm({ initialData, triggerButton, open: controlledOpen, 
         goalId: initialData.goalId || "",
         fundingSourceId: initialData.fundingSourceId || "base_cash",
       })
+      if (initialData.fundingSources && initialData.fundingSources.length > 0) {
+        setFundingSplits(initialData.fundingSources)
+      } else if (initialData.goalId && initialData.goalId !== "none") {
+        setFundingSplits([
+          {
+            savingId: initialData.fundingSourceId || "base_cash",
+            amount: safeNumber(initialData.amount),
+          },
+        ])
+      } else {
+        setFundingSplits([])
+      }
     } else if (!initialData && open) {
       form.reset({
         date:     new Date().toISOString().split("T")[0],
@@ -85,20 +117,138 @@ export function ExpenseForm({ initialData, triggerButton, open: controlledOpen, 
         goalId:   "",
         fundingSourceId: "base_cash",
       })
+      setFundingSplits([])
     }
   }, [initialData, open, form])
 
+  // Keep a single default split synced with amount when user hasn't added multiple rows
+  useEffect(() => {
+    if (!watchGoalId || watchGoalId === "none") {
+      setFundingSplits([])
+      setSplitError(null)
+      return
+    }
+    const amt = safeNumber(watchAmount)
+    setFundingSplits((prev) => {
+      if (prev.length === 0) {
+        return [{ savingId: "base_cash", amount: amt }]
+      }
+      if (prev.length === 1) {
+        return [{ ...prev[0], amount: amt }]
+      }
+      return prev
+    })
+  }, [watchGoalId, watchAmount])
+
+  const totalAllocated = fundingSplits.reduce((sum, s) => sum + safeNumber(s.amount), 0)
+  const expenseAmount = safeNumber(watchAmount)
+  const splitDiff = expenseAmount - totalAllocated
+  const isSplitBalanced = Math.abs(splitDiff) < 0.01
+
+  const usedSavingIds = new Set(fundingSplits.map((s) => s.savingId))
+  const availableOptions = [
+    { id: "base_cash", label: "💰 Base Cash (Unallocated)", balance: Infinity },
+    ...linkedSavings.map((s) => ({
+      id: s.id,
+      label: `🏦 ${s.name} (₹${formatCurrency(s.amount)})`,
+      balance: safeNumber(s.amount),
+    })),
+  ]
+
+  const canAddSource = availableOptions.some((opt) => !usedSavingIds.has(opt.id))
+  const needsMultiSplit =
+    expenseAmount > 0 &&
+    linkedSavings.length > 1 &&
+    linkedSavings.every((s) => safeNumber(s.amount) < expenseAmount) &&
+    linkedSavings.reduce((sum, s) => sum + safeNumber(s.amount), 0) >= expenseAmount
+
+  function handleSmartSplit() {
+    let remaining = expenseAmount
+    const next: FundingSource[] = []
+    // Sort linked savings descending by balance to minimize number of splits
+    const sorted = [...linkedSavings]
+      .filter((s) => safeNumber(s.amount) > 0)
+      .sort((a, b) => safeNumber(b.amount) - safeNumber(a.amount))
+
+    for (const s of sorted) {
+      if (remaining <= 0) break
+      const take = Math.min(remaining, safeNumber(s.amount))
+      if (take > 0) {
+        next.push({ savingId: s.id, amount: take })
+        remaining -= take
+      }
+    }
+    if (remaining > 0) {
+      next.push({ savingId: "base_cash", amount: remaining })
+    }
+    setFundingSplits(next)
+    setSplitError(null)
+  }
+
+  function addSplitRow() {
+    const nextOpt = availableOptions.find((opt) => !usedSavingIds.has(opt.id))
+    if (!nextOpt) return
+    const remaining = Math.max(0, splitDiff)
+    const defaultAmt =
+      nextOpt.balance === Infinity ? remaining : Math.min(remaining, nextOpt.balance)
+    setFundingSplits((prev) => [...prev, { savingId: nextOpt.id, amount: defaultAmt }])
+    setSplitError(null)
+  }
+
+  function updateSplitRow(index: number, patch: Partial<FundingSource>) {
+    setFundingSplits((prev) =>
+      prev.map((row, i) => (i === index ? { ...row, ...patch } : row))
+    )
+    setSplitError(null)
+  }
+
+  function removeSplitRow(index: number) {
+    setFundingSplits((prev) => prev.filter((_, i) => i !== index))
+    setSplitError(null)
+  }
+
   async function onSubmit(values: FormValues) {
-    const selectedGoal = goals.find((g) => g.id === values.goalId)
+    const hasGoal = Boolean(values.goalId && values.goalId !== "none")
+    const goalMatch = goals.find((g) => g.id === values.goalId)
+
+    let fundingSourceId: string | undefined = "base_cash"
+    let fundingSources: FundingSource[] | undefined = undefined
+
+    if (hasGoal) {
+      const validSplits = fundingSplits.filter((s) => safeNumber(s.amount) > 0)
+      const splitTotal = validSplits.reduce((sum, s) => sum + safeNumber(s.amount), 0)
+      if (validSplits.length === 0) {
+        setSplitError("Select at least one funding source with an amount > 0.")
+        return
+      }
+      if (Math.abs(splitTotal - values.amount) >= 0.01) {
+        setSplitError(
+          `Tagged total (₹${formatCurrency(splitTotal)}) must match expense amount (₹${formatCurrency(values.amount)}).`
+        )
+        return
+      }
+      if (validSplits.length === 1) {
+        fundingSourceId = validSplits[0].savingId
+        fundingSources = undefined
+      } else {
+        fundingSourceId = undefined
+        fundingSources = validSplits.map((s) => ({
+          savingId: s.savingId,
+          amount: safeNumber(s.amount),
+        }))
+      }
+    }
+
     const formattedData = {
       date: values.date,
       category: values.category,
       amount: values.amount,
       account: values.account,
       note: values.note ?? "",
-      goalId: values.goalId && values.goalId !== "none" ? values.goalId : undefined,
-      goalName: selectedGoal ? selectedGoal.name : undefined,
-      fundingSourceId: values.fundingSourceId || "base_cash",
+      goalId: hasGoal ? values.goalId : undefined,
+      goalName: goalMatch ? goalMatch.name : undefined,
+      fundingSourceId,
+      fundingSources,
     }
 
     if (initialData && initialData.id) {
@@ -108,6 +258,8 @@ export function ExpenseForm({ initialData, triggerButton, open: controlledOpen, 
     }
 
     form.reset()
+    setFundingSplits([])
+    setSplitError(null)
     if (setOpen) setOpen(false)
   }
 
@@ -215,38 +367,127 @@ export function ExpenseForm({ initialData, triggerButton, open: controlledOpen, 
             )} />
 
             {watchGoalId && watchGoalId !== "none" && (
-              <FormField control={form.control} name="fundingSourceId" render={({ field }) => {
-                const selectedGoal = goals.find(g => g.id === watchGoalId)
-                const linkedSavings = selectedGoal 
-                  ? savings.filter(s => 
-                      s.linkedGoals?.includes(watchGoalId) || 
-                      selectedGoal.savings_ids?.includes(s.id) || 
-                      selectedGoal.savings_allocations?.some(a => a.id === s.id)
-                    )
-                  : []
+              <div className="space-y-2.5 rounded-xl border border-border/70 bg-muted/30 p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <FormLabel className="text-xs font-semibold">
+                    Funded By (Liquidated Asset)
+                  </FormLabel>
+                  {needsMultiSplit && (
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      className="h-6 px-2 text-[11px] gap-1"
+                      onClick={handleSmartSplit}
+                    >
+                      <Sparkles className="h-3 w-3 text-primary" />
+                      Smart Split
+                    </Button>
+                  )}
+                </div>
 
-                return (
-                  <FormItem>
-                    <FormLabel>Funded By (Liquidated Asset)</FormLabel>
-                    <Select onValueChange={field.onChange} value={field.value || "base_cash"}>
-                      <FormControl>
-                        <SelectTrigger>
-                          <SelectValue placeholder="Select funding source" />
+                {needsMultiSplit && fundingSplits.length <= 1 && (
+                  <p className="text-[11px] text-amber-600 dark:text-amber-400">
+                    No single linked saving covers ₹{formatCurrency(expenseAmount)}. Click{" "}
+                    <span className="font-semibold">Smart Split</span> or add multiple sources.
+                  </p>
+                )}
+
+                <div className="space-y-2">
+                  {fundingSplits.map((split, idx) => (
+                    <div key={`${split.savingId}-${idx}`} className="flex items-center gap-2">
+                      <Select
+                        value={split.savingId}
+                        onValueChange={(val: string) => updateSplitRow(idx, { savingId: val })}
+                      >
+                        <SelectTrigger className="flex-1 h-9 text-xs">
+                          <SelectValue placeholder="Select source" />
                         </SelectTrigger>
-                      </FormControl>
-                      <SelectContent>
-                        <SelectItem value="base_cash">💰 Base Cash (Unallocated)</SelectItem>
-                        {linkedSavings.map(s => (
-                          <SelectItem key={s.id} value={s.id}>
-                            🏦 {s.name} (₹{formatCurrency(s.amount)})
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                    <FormMessage />
-                  </FormItem>
-                )
-              }} />
+                        <SelectContent>
+                          {availableOptions
+                            .filter((opt) => opt.id === split.savingId || !usedSavingIds.has(opt.id))
+                            .map((opt) => (
+                              <SelectItem key={opt.id} value={opt.id} className="text-xs">
+                                {opt.label}
+                              </SelectItem>
+                            ))}
+                        </SelectContent>
+                      </Select>
+
+                      <Input
+                        type="number"
+                        min={0}
+                        step="any"
+                        className="w-28 h-9 text-xs text-right"
+                        value={split.amount}
+                        onChange={(e) =>
+                          updateSplitRow(idx, { amount: safeNumber(e.target.value) })
+                        }
+                      />
+
+                      {fundingSplits.length > 1 && (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon"
+                          className="h-8 w-8 shrink-0 text-muted-foreground hover:text-destructive"
+                          onClick={() => removeSplitRow(idx)}
+                          title="Remove source"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </Button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+
+                <div className="flex items-center justify-between pt-1 gap-2">
+                  {canAddSource ? (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="h-7 px-2.5 text-xs gap-1"
+                      onClick={addSplitRow}
+                    >
+                      <Plus className="h-3 w-3" />
+                      Add Source
+                    </Button>
+                  ) : (
+                    <span />
+                  )}
+
+                  {expenseAmount > 0 && (
+                    <div
+                      className={`flex items-center gap-1 text-[11px] font-semibold ${
+                        isSplitBalanced
+                          ? "text-emerald-600 dark:text-emerald-400"
+                          : "text-amber-600 dark:text-amber-400"
+                      }`}
+                    >
+                      {isSplitBalanced ? (
+                        <>
+                          <CheckCircle2 className="h-3.5 w-3.5" />
+                          <span>Matched ₹{formatCurrency(totalAllocated)}</span>
+                        </>
+                      ) : (
+                        <>
+                          <AlertTriangle className="h-3.5 w-3.5" />
+                          <span>
+                            {splitDiff > 0
+                              ? `₹${formatCurrency(splitDiff)} untagged`
+                              : `₹${formatCurrency(Math.abs(splitDiff))} over`}
+                          </span>
+                        </>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                {splitError && (
+                  <p className="text-xs font-medium text-destructive">{splitError}</p>
+                )}
+              </div>
             )}
 
             <FormField control={form.control} name="note" render={({ field }) => (
