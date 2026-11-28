@@ -14,6 +14,7 @@ import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue
 } from "@/components/ui/select"
 import { Input } from "@/components/ui/input"
+import { Textarea } from "@/components/ui/textarea"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { SAVINGS_TYPES } from "@/constants/finance"
@@ -36,6 +37,7 @@ const schema = z.object({
   account_number: z.string().optional(),
   maturity_date:  z.string().optional(),
   interest_rate:  z.coerce.number().min(0).max(100).optional(),
+  note:           z.string().optional(),
 })
 
 type FormValues = z.infer<typeof schema>
@@ -62,7 +64,7 @@ export function SavingsForm({ initialData, triggerButton, open: controlledOpen, 
       name: "", owner: "John Doe", type: "mf", app: "",
       provider: "", amount: 0, frequency: "One-time",
       tenure_months: 0, tenure_days: 0,
-      account_number: "", maturity_date: "", interest_rate: 0,
+      account_number: "", maturity_date: "", interest_rate: 0, note: "",
     },
   })
 
@@ -87,6 +89,7 @@ export function SavingsForm({ initialData, triggerButton, open: controlledOpen, 
         account_number: initialData.account_number || "",
         maturity_date: initialData.maturity_date || "",
         interest_rate: initialData.interest_rate || 0,
+        note: initialData.note || "",
       })
       setLinkedGoals(initialData.linkedGoals || [])
     } else if (!initialData && open) {
@@ -105,6 +108,7 @@ export function SavingsForm({ initialData, triggerButton, open: controlledOpen, 
         account_number: "",
         maturity_date: "",
         interest_rate: 0,
+        note: "",
       })
       setLinkedGoals([])
     }
@@ -145,6 +149,7 @@ export function SavingsForm({ initialData, triggerButton, open: controlledOpen, 
       account_number: values.account_number?.trim() || undefined,
       maturity_date: values.maturity_date || undefined,
       interest_rate: values.interest_rate && values.interest_rate > 0 ? values.interest_rate : undefined,
+      note: values.note?.trim() || undefined,
     }
 
     if (initialData) {
@@ -389,6 +394,16 @@ export function SavingsForm({ initialData, triggerButton, open: controlledOpen, 
                 </p>
               )}
             </div>
+
+            <FormField control={form.control as any} name="note" render={({ field }) => (
+              <FormItem>
+                <FormLabel>Notes <span className="text-muted-foreground text-xs">(optional)</span></FormLabel>
+                <FormControl>
+                  <Textarea placeholder="e.g. Auto-renewal enabled, nominee details, lock-in terms" rows={2} {...field} />
+                </FormControl>
+                <FormMessage />
+              </FormItem>
+            )} />
 
             <div className="flex justify-end gap-2 pt-3 border-t border-border/30">
               <Button type="button" variant="outline" onClick={() => setOpen?.(false)}>

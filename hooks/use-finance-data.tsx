@@ -1,7 +1,7 @@
 // hooks/use-finance-data.tsx
 "use client"
 
-import React, { createContext, useContext, useState, useEffect } from "react"
+import React, { createContext, useContext, useState, useEffect, useRef } from "react"
 import { auth, db, isConfigured } from "@/lib/firebase"
 import { appendAccount as appendSheetAccount, isSheetsConfigured } from "@/lib/sheet"
 import {
@@ -20,7 +20,14 @@ import {
   setDoc,
   deleteDoc,
   getDocs,
-  writeBatch
+  writeBatch,
+  query,
+  orderBy,
+  limit,
+  startAfter,
+  getCountFromServer,
+  type QueryDocumentSnapshot,
+  type DocumentData
 } from "firebase/firestore"
 import {
   ACCOUNTS,
@@ -110,6 +117,7 @@ export interface Saving {
   account_number?: string
   maturity_date?: string
   interest_rate?: number
+  note?: string
 }
 
 export interface SavingTransaction {
@@ -262,6 +270,18 @@ interface FinanceDataContextType {
   // Custom Apps & Providers
   addApp: (name: string) => Promise<void>
   addProvider: (name: string) => Promise<void>
+
+  // Incremental / Paginated Loading
+  expensesTotalCount: number | null
+  hasMoreExpenses: boolean
+  isLoadingMoreExpenses: boolean
+  ensureExpensesLoaded: (targetCount: number) => Promise<void>
+  loadAllExpenses: () => Promise<void>
+  incomeTotalCount: number | null
+  hasMoreIncome: boolean
+  isLoadingMoreIncome: boolean
+  ensureIncomeLoaded: (targetCount: number) => Promise<void>
+  loadAllIncome: () => Promise<void>
 }
 
 // ─── Default Mock Data Seeds (used only for offline/demo localStorage) ────────
@@ -405,6 +425,21 @@ export function FinanceDataProvider({ children }: { children: React.ReactNode })
   const [apps, setApps] = useState<{ value: string; label: string }[]>([])
   const [providers, setProviders] = useState<{ value: string; label: string }[]>([])
 
+  const INITIAL_PAGE_FETCH = 20 // 4 pages of 5 entries
+  const [expensesTotalCount, setExpensesTotalCount] = useState<number | null>(null)
+  const [hasMoreExpenses, setHasMoreExpenses] = useState(false)
+  const [isLoadingMoreExpenses, setIsLoadingMoreExpenses] = useState(false)
+  const lastExpenseDocRef = useRef<QueryDocumentSnapshot<DocumentData> | null>(null)
+  const loadingMoreExpensesRef = useRef(false)
+  const loadedExpensesCountRef = useRef(0)
+
+  const [incomeTotalCount, setIncomeTotalCount] = useState<number | null>(null)
+  const [hasMoreIncome, setHasMoreIncome] = useState(false)
+  const [isLoadingMoreIncome, setIsLoadingMoreIncome] = useState(false)
+  const lastIncomeDocRef = useRef<QueryDocumentSnapshot<DocumentData> | null>(null)
+  const loadingMoreIncomeRef = useRef(false)
+  const loadedIncomeCountRef = useRef(0)
+
   // 1. Auth State & Data Loading
   useEffect(() => {
     if (!isConfigured) {
@@ -534,7 +569,7 @@ export function FinanceDataProvider({ children }: { children: React.ReactNode })
     }
   }
 
-  // 3. Cloud — one-time fetch from Firestore
+  // 3. Cloud — initial fetch from Firestore (with paginated initial load for large collections)
   const loadFirestoreData = async (uid: string) => {
     try {
       const fetchCol = async <T,>(path: string, normalize?: (raw: any) => T): Promise<T[]> => {
@@ -549,13 +584,34 @@ export function FinanceDataProvider({ children }: { children: React.ReactNode })
         return list
       }
 
+      const fetchPaginatedInitial = async <T extends { id: string }>(
+        colName: string,
+        setter: React.Dispatch<React.SetStateAction<T[]>>,
+        setTotalCount: React.Dispatch<React.SetStateAction<number | null>>,
+        setHasMore: React.Dispatch<React.SetStateAction<boolean>>,
+        lastDocRef: React.MutableRefObject<QueryDocumentSnapshot<DocumentData> | null>,
+        loadedCountRef: React.MutableRefObject<number>
+      ) => {
+        const colRef = collection(db, "users", uid, colName)
+        const [snap, countSnap] = await Promise.all([
+          getDocs(query(colRef, orderBy("date", "desc"), limit(INITIAL_PAGE_FETCH))),
+          getCountFromServer(colRef).catch(() => null),
+        ])
+        const list: T[] = []
+        snap.forEach((d: QueryDocumentSnapshot<DocumentData>) => list.push({ id: d.id, ...d.data() } as T))
+        setter(list)
+        lastDocRef.current = snap.docs[snap.docs.length - 1] ?? null
+        loadedCountRef.current = list.length
+        const total = countSnap ? countSnap.data().count : null
+        setTotalCount(total)
+        setHasMore(total !== null ? list.length < total : snap.docs.length === INITIAL_PAGE_FETCH)
+      }
+
       const collections = [
         { path: `users/${uid}/accounts`, setter: setAccounts },
-        { path: `users/${uid}/expenses`, setter: setExpenses },
         { path: `users/${uid}/goals`, setter: setGoals, normalize: normalizeGoal },
         { path: `users/${uid}/savings`, setter: setSavings },
         { path: `users/${uid}/debts`, setter: setDebts },
-        { path: `users/${uid}/income`, setter: setIncome },
         { path: `users/${uid}/sips`, setter: setSIPs },
         { path: `users/${uid}/planNotes`, setter: setPlanNotes },
         { path: `users/${uid}/apps`, setter: setApps },
@@ -564,17 +620,164 @@ export function FinanceDataProvider({ children }: { children: React.ReactNode })
         { path: `users/${uid}/account_transactions`, setter: setAccountTransactions },
       ]
 
-      await Promise.all(
-        collections.map(async ({ path, setter, normalize }) => {
+      await Promise.all([
+        ...collections.map(async ({ path, setter, normalize }) => {
           const data = await fetchCol(path, normalize)
           setter(data as any)
-        })
-      )
+        }),
+        fetchPaginatedInitial<Expense>(
+          "expenses",
+          setExpenses,
+          setExpensesTotalCount,
+          setHasMoreExpenses,
+          lastExpenseDocRef,
+          loadedExpensesCountRef
+        ),
+        fetchPaginatedInitial<Income>(
+          "income",
+          setIncome,
+          setIncomeTotalCount,
+          setHasMoreIncome,
+          lastIncomeDocRef,
+          loadedIncomeCountRef
+        ),
+      ])
     } catch (error) {
       console.error("Failed to load Firestore data, falling back to demo mode:", error)
       setIsDemo(true)
       loadLocalStorageData()
     }
+  }
+
+  const fetchMoreFromCol = async <T extends { id: string }>(options: {
+    colName: string
+    targetCount: number | null // null = load all remaining
+    hasMore: boolean
+    totalCount: number | null
+    setter: React.Dispatch<React.SetStateAction<T[]>>
+    setHasMore: React.Dispatch<React.SetStateAction<boolean>>
+    setIsLoading: React.Dispatch<React.SetStateAction<boolean>>
+    lastDocRef: React.MutableRefObject<QueryDocumentSnapshot<DocumentData> | null>
+    loadingRef: React.MutableRefObject<boolean>
+    loadedCountRef: React.MutableRefObject<number>
+  }) => {
+    const {
+      colName,
+      targetCount,
+      hasMore,
+      totalCount,
+      setter,
+      setHasMore,
+      setIsLoading,
+      lastDocRef,
+      loadingRef,
+      loadedCountRef,
+    } = options
+
+    if (isDemo || !user || !hasMore || loadingRef.current || !lastDocRef.current) return
+    if (targetCount !== null && loadedCountRef.current >= targetCount) return
+
+    loadingRef.current = true
+    setIsLoading(true)
+    try {
+      const colRef = collection(db, "users", user.uid, colName)
+      const batchSize = targetCount === null
+        ? null
+        : Math.max(INITIAL_PAGE_FETCH, targetCount - loadedCountRef.current)
+
+      const q = batchSize !== null
+        ? query(colRef, orderBy("date", "desc"), startAfter(lastDocRef.current), limit(batchSize))
+        : query(colRef, orderBy("date", "desc"), startAfter(lastDocRef.current))
+
+      const snap = await getDocs(q)
+      const fetched: T[] = []
+      snap.forEach((d: QueryDocumentSnapshot<DocumentData>) => fetched.push({ id: d.id, ...d.data() } as T))
+
+      if (fetched.length > 0) {
+        setter((prev) => {
+          const existingIds = new Set(prev.map((item) => item.id))
+          const uniqueNew = fetched.filter((item) => !existingIds.has(item.id))
+          return [...prev, ...uniqueNew]
+        })
+        lastDocRef.current = snap.docs[snap.docs.length - 1] ?? lastDocRef.current
+        loadedCountRef.current += fetched.length
+      }
+
+      if (batchSize === null) {
+        setHasMore(false)
+      } else {
+        setHasMore(
+          totalCount !== null
+            ? loadedCountRef.current < totalCount && snap.docs.length === batchSize
+            : snap.docs.length === batchSize
+        )
+      }
+    } catch (error) {
+      console.error(`Failed to load more ${colName}:`, error)
+    } finally {
+      loadingRef.current = false
+      setIsLoading(false)
+    }
+  }
+
+  const ensureExpensesLoaded = async (targetCount: number) => {
+    await fetchMoreFromCol<Expense>({
+      colName: "expenses",
+      targetCount,
+      hasMore: hasMoreExpenses,
+      totalCount: expensesTotalCount,
+      setter: setExpenses,
+      setHasMore: setHasMoreExpenses,
+      setIsLoading: setIsLoadingMoreExpenses,
+      lastDocRef: lastExpenseDocRef,
+      loadingRef: loadingMoreExpensesRef,
+      loadedCountRef: loadedExpensesCountRef,
+    })
+  }
+
+  const loadAllExpenses = async () => {
+    await fetchMoreFromCol<Expense>({
+      colName: "expenses",
+      targetCount: null,
+      hasMore: hasMoreExpenses,
+      totalCount: expensesTotalCount,
+      setter: setExpenses,
+      setHasMore: setHasMoreExpenses,
+      setIsLoading: setIsLoadingMoreExpenses,
+      lastDocRef: lastExpenseDocRef,
+      loadingRef: loadingMoreExpensesRef,
+      loadedCountRef: loadedExpensesCountRef,
+    })
+  }
+
+  const ensureIncomeLoaded = async (targetCount: number) => {
+    await fetchMoreFromCol<Income>({
+      colName: "income",
+      targetCount,
+      hasMore: hasMoreIncome,
+      totalCount: incomeTotalCount,
+      setter: setIncome,
+      setHasMore: setHasMoreIncome,
+      setIsLoading: setIsLoadingMoreIncome,
+      lastDocRef: lastIncomeDocRef,
+      loadingRef: loadingMoreIncomeRef,
+      loadedCountRef: loadedIncomeCountRef,
+    })
+  }
+
+  const loadAllIncome = async () => {
+    await fetchMoreFromCol<Income>({
+      colName: "income",
+      targetCount: null,
+      hasMore: hasMoreIncome,
+      totalCount: incomeTotalCount,
+      setter: setIncome,
+      setHasMore: setHasMoreIncome,
+      setIsLoading: setIsLoadingMoreIncome,
+      lastDocRef: lastIncomeDocRef,
+      loadingRef: loadingMoreIncomeRef,
+      loadedCountRef: loadedIncomeCountRef,
+    })
   }
 
   // 4. Authentication Action Handlers
@@ -781,9 +984,33 @@ export function FinanceDataProvider({ children }: { children: React.ReactNode })
   }
 
   // Expenses
+  const validateExpenseFunding = (exp: Expense, previousExp?: Expense) => {
+    if (!exp.goalId) return
+    const priorBySaving = new Map<string, number>()
+    if (previousExp?.goalId) {
+      for (const src of getExpenseFundingSources(previousExp)) {
+        if (src.savingId !== "base_cash") {
+          priorBySaving.set(src.savingId, (priorBySaving.get(src.savingId) || 0) + src.amount)
+        }
+      }
+    }
+    for (const src of getExpenseFundingSources(exp)) {
+      if (src.savingId === "base_cash") continue
+      const saving = savings.find((s) => s.id === src.savingId)
+      if (!saving) continue
+      const available = saving.amount + (priorBySaving.get(src.savingId) || 0)
+      if (src.amount > available + 0.01) {
+        throw new Error(
+          `Insufficient balance in "${saving.name}" (available: ₹${available.toLocaleString("en-IN")}, requested: ₹${src.amount.toLocaleString("en-IN")}).`
+        )
+      }
+    }
+  }
+
   const addExpense = async (exp: Omit<Expense, "id">) => {
     const id = `exp_${crypto.randomUUID().split("-")[0]}`
     const newExp = { id, ...exp }
+    validateExpenseFunding(newExp)
 
     setExpenses(prev => {
       const updated = [...prev, newExp]
@@ -795,6 +1022,8 @@ export function FinanceDataProvider({ children }: { children: React.ReactNode })
 
     if (!isDemo && user) {
       await setDoc(doc(db, "users", user.uid, "expenses", id), cleanUndefined(newExp))
+      setExpensesTotalCount((c) => (c !== null ? c + 1 : null))
+      loadedExpensesCountRef.current += 1
     }
 
     // Adjust linked goal or saving if present
@@ -823,6 +1052,8 @@ export function FinanceDataProvider({ children }: { children: React.ReactNode })
         batch.set(docRef, cleanUndefined(exp));
       });
       await batch.commit();
+      setExpensesTotalCount((c) => (c !== null ? c + newExps.length : null));
+      loadedExpensesCountRef.current += newExps.length;
     }
 
     // Adjust linked goals or savings using a map to prevent stale state bugs
@@ -936,6 +1167,10 @@ export function FinanceDataProvider({ children }: { children: React.ReactNode })
 
   const updateExpense = async (id: string, exp: Partial<Expense>) => {
     const oldExp = expenses.find((e) => e.id === id)
+    if (oldExp) {
+      const mergedCheck: Expense = { ...oldExp, ...exp }
+      validateExpenseFunding(mergedCheck, oldExp)
+    }
     const updated = expenses.map((e) => (e.id === id ? { ...e, ...exp } : e))
     setExpenses(updated)
     if (isDemo || !user) {
@@ -968,6 +1203,8 @@ export function FinanceDataProvider({ children }: { children: React.ReactNode })
       localStorage.setItem("finio_expenses", JSON.stringify(updated))
     } else {
       await deleteDoc(doc(db, "users", user.uid, "expenses", id))
+      setExpensesTotalCount((c) => (c !== null ? Math.max(0, c - 1) : null))
+      loadedExpensesCountRef.current = Math.max(0, loadedExpensesCountRef.current - 1)
     }
 
     // Restore goal budget or saving if expense was linked
@@ -1246,6 +1483,8 @@ export function FinanceDataProvider({ children }: { children: React.ReactNode })
 
     if (!isDemo && user) {
       await setDoc(doc(db, "users", user.uid, "income", id), cleanUndefined(newInc))
+      setIncomeTotalCount((c) => (c !== null ? c + 1 : null))
+      loadedIncomeCountRef.current += 1
     }
   }
 
@@ -1266,6 +1505,8 @@ export function FinanceDataProvider({ children }: { children: React.ReactNode })
       localStorage.setItem("finio_income", JSON.stringify(updated))
     } else {
       await deleteDoc(doc(db, "users", user.uid, "income", id))
+      setIncomeTotalCount((c) => (c !== null ? Math.max(0, c - 1) : null))
+      loadedIncomeCountRef.current = Math.max(0, loadedIncomeCountRef.current - 1)
     }
   }
 
@@ -1677,6 +1918,16 @@ export function FinanceDataProvider({ children }: { children: React.ReactNode })
         deletePlanNote,
         addApp,
         addProvider,
+        expensesTotalCount,
+        hasMoreExpenses,
+        isLoadingMoreExpenses,
+        ensureExpensesLoaded,
+        loadAllExpenses,
+        incomeTotalCount,
+        hasMoreIncome,
+        isLoadingMoreIncome,
+        ensureIncomeLoaded,
+        loadAllIncome,
       }}
     >
       {children}

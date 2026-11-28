@@ -8,7 +8,8 @@ import { Badge } from "@/components/ui/badge"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Separator } from "@/components/ui/separator"
 import { SAVINGS_HISTORY, SAVINGS_TYPES } from "@/constants/finance"
-import { Plus, TrendingUp, CalendarDays, Edit2, Trash2, Shield, Building, AppWindow as AppIcon, ArrowUpDown, ChevronLeft, ChevronRight, Info, PiggyBank, Target, ShieldAlert, Clock, Sparkles, Ban } from "lucide-react"
+import { Plus, TrendingUp, CalendarDays, Edit2, Trash2, Shield, Building, AppWindow as AppIcon, ArrowUpDown, Info, PiggyBank, Target, ShieldAlert, Clock, Sparkles, Ban } from "lucide-react"
+import { TablePagination } from "@/components/dashboard/table-pagination"
 import { AreaChart, Area, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid, PieChart, Pie, Cell, Legend } from "recharts"
 import { SavingsForm } from "@/components/forms/savings-form"
 import { useFinanceData, Saving, Goal } from "@/hooks/use-finance-data"
@@ -171,14 +172,14 @@ export default function SavingsPage() {
   const [savingSortBy, setSavingSortBy] = useState<"name" | "owner" | "amount">("name")
   const [savingSortOrder, setSavingSortOrder] = useState<"asc" | "desc">("asc")
   const [savingCurrentPage, setSavingCurrentPage] = useState(1)
-  const savingRowsPerPage = 5
+  const [savingRowsPerPage, setSavingRowsPerPage] = useState(5)
 
   // Goals Table State
   const [goalSearchTerm, setGoalSearchTerm] = useState("")
   const [goalSortBy, setGoalSortBy] = useState<"name" | "target" | "progress">("name")
   const [goalSortOrder, setGoalSortOrder] = useState<"asc" | "desc">("asc")
   const [goalCurrentPage, setGoalCurrentPage] = useState(1)
-  const goalRowsPerPage = 5
+  const [goalRowsPerPage, setGoalRowsPerPage] = useState(5)
 
   // Dialog Details States
   const [selectedSaving, setSelectedSaving] = useState<Saving | null>(null)
@@ -826,32 +827,17 @@ export default function SavingsPage() {
                       </div>
 
                       {/* Pagination Controls */}
-                      {totalPages > 1 && (
-                        <div className="flex flex-col sm:flex-row items-center justify-between gap-2 px-2 py-1 text-xs">
-                          <p className="text-muted-foreground font-semibold text-center sm:text-left text-[11px] sm:text-xs">
-                            Showing {(savingCurrentPage - 1) * savingRowsPerPage + 1}–{Math.min(savingCurrentPage * savingRowsPerPage, filteredAndSortedSavings.length)} of {filteredAndSortedSavings.length} entries
-                          </p>
-                          <div className="flex items-center gap-1">
-                            <Button
-                              variant="outline"
-                              size="icon-xs"
-                              disabled={savingCurrentPage === 1}
-                              onClick={() => setSavingCurrentPage((p) => Math.max(1, p - 1))}
-                            >
-                              <ChevronLeft className="h-3.5 w-3.5" />
-                            </Button>
-                            <span className="font-bold px-2">{savingCurrentPage} / {totalPages}</span>
-                            <Button
-                              variant="outline"
-                              size="icon-xs"
-                              disabled={savingCurrentPage === totalPages}
-                              onClick={() => setSavingCurrentPage((p) => Math.min(totalPages, p + 1))}
-                            >
-                              <ChevronRight className="h-3.5 w-3.5" />
-                            </Button>
-                          </div>
-                        </div>
-                      )}
+                      <TablePagination
+                        currentPage={savingCurrentPage}
+                        totalPages={totalPages}
+                        rowsPerPage={savingRowsPerPage}
+                        totalItems={filteredAndSortedSavings.length}
+                        onPageChange={setSavingCurrentPage}
+                        onRowsPerPageChange={(nextSize) => {
+                          setSavingRowsPerPage(nextSize)
+                          setSavingCurrentPage(1)
+                        }}
+                      />
                     </div>
                   )
                 })()}
@@ -1236,32 +1222,17 @@ export default function SavingsPage() {
                       </div>
 
                       {/* Pagination Controls */}
-                      {totalPages > 1 && (
-                        <div className="flex flex-col sm:flex-row items-center justify-between gap-2 px-2 py-1 text-xs">
-                          <p className="text-muted-foreground font-semibold text-center sm:text-left text-[11px] sm:text-xs">
-                            Showing {(goalCurrentPage - 1) * goalRowsPerPage + 1}–{Math.min(goalCurrentPage * goalRowsPerPage, filteredAndSortedGoals.length)} of {filteredAndSortedGoals.length} entries
-                          </p>
-                          <div className="flex items-center gap-1">
-                            <Button
-                              variant="outline"
-                              size="icon-xs"
-                              disabled={goalCurrentPage === 1}
-                              onClick={() => setGoalCurrentPage((p) => Math.max(1, p - 1))}
-                            >
-                              <ChevronLeft className="h-3.5 w-3.5" />
-                            </Button>
-                            <span className="font-bold px-2">{goalCurrentPage} / {totalPages}</span>
-                            <Button
-                              variant="outline"
-                              size="icon-xs"
-                              disabled={goalCurrentPage === totalPages}
-                              onClick={() => setGoalCurrentPage((p) => Math.min(totalPages, p + 1))}
-                            >
-                              <ChevronRight className="h-3.5 w-3.5" />
-                            </Button>
-                          </div>
-                        </div>
-                      )}
+                      <TablePagination
+                        currentPage={goalCurrentPage}
+                        totalPages={totalPages}
+                        rowsPerPage={goalRowsPerPage}
+                        totalItems={filteredAndSortedGoals.length}
+                        onPageChange={setGoalCurrentPage}
+                        onRowsPerPageChange={(nextSize) => {
+                          setGoalRowsPerPage(nextSize)
+                          setGoalCurrentPage(1)
+                        }}
+                      />
                     </div>
                   )
                 })()}
@@ -1351,6 +1322,12 @@ export default function SavingsPage() {
                       </div>
                     ) : null}
                   </div>
+                  {selectedSaving.note && (
+                    <div className="pt-2 border-t border-border/40 text-xs">
+                      <p className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider">Notes</p>
+                      <p className="text-xs text-foreground/90 mt-1 whitespace-pre-wrap">{selectedSaving.note}</p>
+                    </div>
+                  )}
                 </div>
 
                 {/* Ledger Timeline */}

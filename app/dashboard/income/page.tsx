@@ -5,7 +5,8 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Separator } from "@/components/ui/separator"
-import { Plus, Trash2, Edit2, TrendingUp, Calendar, DollarSign, ArrowUpDown, ChevronLeft, ChevronRight } from "lucide-react"
+import { Plus, Trash2, Edit2, TrendingUp, Calendar, DollarSign, ArrowUpDown } from "lucide-react"
+import { TablePagination } from "@/components/dashboard/table-pagination"
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, Cell, PieChart, Pie, CartesianGrid } from "recharts"
 import { IncomeForm } from "@/components/forms/income-form"
 import { useFinanceData, Income } from "@/hooks/use-finance-data"
@@ -18,7 +19,19 @@ import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 
 export default function IncomePage() {
-  const { income, deleteIncome, accounts, expenses, savings, isDemo } = useFinanceData()
+  const {
+    income,
+    deleteIncome,
+    accounts,
+    expenses,
+    savings,
+    isDemo,
+    incomeTotalCount,
+    hasMoreIncome,
+    isLoadingMoreIncome,
+    ensureIncomeLoaded,
+    loadAllIncome,
+  } = useFinanceData()
   const [editingIncome, setEditingIncome] = useState<Income | null>(null)
   const [formOpen, setFormOpen] = useState(false)
 
@@ -28,7 +41,18 @@ export default function IncomePage() {
   const [sortBy, setSortBy] = useState<"date" | "source" | "amount">("date")
   const [sortOrder, setSortOrder] = useState<"asc" | "desc">("desc")
   const [currentPage, setCurrentPage] = useState(1)
-  const rowsPerPage = 5
+  const [rowsPerPage, setRowsPerPage] = useState(5)
+
+  const handlePageChange = (nextPage: number) => {
+    setCurrentPage(nextPage)
+    ensureIncomeLoaded(nextPage * rowsPerPage)
+  }
+
+  const handleRowsPerPageChange = (nextSize: number) => {
+    setRowsPerPage(nextSize)
+    setCurrentPage(1)
+    ensureIncomeLoaded(nextSize)
+  }
 
   const uniqueIncome = new Map()
   const sortedIncome = [...income].sort((a, b) => new Date(b.date || 0).getTime() - new Date(a.date || 0).getTime())
@@ -387,7 +411,12 @@ export default function IncomePage() {
                       return sortOrder === "asc" ? comparison : -comparison
                     })
 
-                  const totalPages = Math.ceil(filteredAndSortedIncome.length / rowsPerPage)
+                  const isFiltered = sourceFilter !== "all" || searchTerm.trim() !== ""
+                  const effectiveTotalItems =
+                    !isFiltered && incomeTotalCount !== null
+                      ? Math.max(incomeTotalCount, filteredAndSortedIncome.length)
+                      : filteredAndSortedIncome.length
+                  const totalPages = Math.ceil(effectiveTotalItems / rowsPerPage)
                   const paginatedIncome = filteredAndSortedIncome.slice(
                     (currentPage - 1) * rowsPerPage,
                     currentPage * rowsPerPage
@@ -405,8 +434,19 @@ export default function IncomePage() {
 
                   if (filteredAndSortedIncome.length === 0) {
                     return (
-                      <div className="flex items-center justify-center py-8">
+                      <div className="flex flex-col items-center justify-center py-8 gap-2">
                         <p className="text-muted-foreground text-sm font-medium">No income records found</p>
+                        {hasMoreIncome && isFiltered && (
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            disabled={isLoadingMoreIncome}
+                            onClick={loadAllIncome}
+                            className="text-xs"
+                          >
+                            {isLoadingMoreIncome ? "Loading..." : "Load all records to search everything"}
+                          </Button>
+                        )}
                       </div>
                     )
                   }
@@ -485,32 +525,18 @@ export default function IncomePage() {
                       </div>
 
                       {/* Pagination Controls */}
-                      {totalPages > 1 && (
-                        <div className="flex items-center justify-between px-2 py-1 text-xs">
-                          <p className="text-muted-foreground font-semibold">
-                            Showing {(currentPage - 1) * rowsPerPage + 1}–{Math.min(currentPage * rowsPerPage, filteredAndSortedIncome.length)} of {filteredAndSortedIncome.length} entries
-                          </p>
-                          <div className="flex items-center gap-1">
-                            <Button
-                              variant="outline"
-                              size="icon-xs"
-                              disabled={currentPage === 1}
-                              onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-                            >
-                              <ChevronLeft className="h-3.5 w-3.5" />
-                            </Button>
-                            <span className="font-bold px-2">{currentPage} / {totalPages}</span>
-                            <Button
-                              variant="outline"
-                              size="icon-xs"
-                              disabled={currentPage === totalPages}
-                              onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
-                            >
-                              <ChevronRight className="h-3.5 w-3.5" />
-                            </Button>
-                          </div>
-                        </div>
-                      )}
+                      <TablePagination
+                        currentPage={currentPage}
+                        totalPages={totalPages}
+                        rowsPerPage={rowsPerPage}
+                        totalItems={effectiveTotalItems}
+                        hasMore={hasMoreIncome}
+                        isLoadingMore={isLoadingMoreIncome}
+                        isFiltered={isFiltered}
+                        onPageChange={handlePageChange}
+                        onRowsPerPageChange={handleRowsPerPageChange}
+                        onLoadAll={loadAllIncome}
+                      />
                     </div>
                   )
                 })()}

@@ -140,6 +140,25 @@ export function ExpenseForm({ initialData, triggerButton, open: controlledOpen, 
     })
   }, [watchGoalId, watchAmount])
 
+  const priorAllocationBySaving = useMemo(() => {
+    const map = new Map<string, number>()
+    if (!initialData?.id || !initialData.goalId) return map
+    if (initialData.fundingSources && initialData.fundingSources.length > 0) {
+      for (const src of initialData.fundingSources) {
+        map.set(src.savingId, (map.get(src.savingId) || 0) + safeNumber(src.amount))
+      }
+    } else if (initialData.fundingSourceId && initialData.fundingSourceId !== "base_cash") {
+      map.set(initialData.fundingSourceId, safeNumber(initialData.amount))
+    }
+    return map
+  }, [initialData])
+
+  const getAvailableBalance = (savingId: string): number => {
+    if (savingId === "base_cash") return Infinity
+    const saving = savings.find((s) => s.id === savingId)
+    return safeNumber(saving?.amount) + (priorAllocationBySaving.get(savingId) || 0)
+  }
+
   const totalAllocated = fundingSplits.reduce((sum, s) => sum + safeNumber(s.amount), 0)
   const expenseAmount = safeNumber(watchAmount)
   const splitDiff = expenseAmount - totalAllocated
@@ -148,11 +167,14 @@ export function ExpenseForm({ initialData, triggerButton, open: controlledOpen, 
   const usedSavingIds = new Set(fundingSplits.map((s) => s.savingId))
   const availableOptions = [
     { id: "base_cash", label: "💰 Base Cash (Unallocated)", balance: Infinity },
-    ...linkedSavings.map((s) => ({
-      id: s.id,
-      label: `🏦 ${s.name} (₹${formatCurrency(s.amount)})`,
-      balance: safeNumber(s.amount),
-    })),
+    ...linkedSavings.map((s) => {
+      const effBalance = getAvailableBalance(s.id)
+      return {
+        id: s.id,
+        label: `🏦 ${s.name} (₹${formatCurrency(effBalance)})`,
+        balance: effBalance,
+      }
+    }),
   ]
 
   const canAddSource = availableOptions.some((opt) => !usedSavingIds.has(opt.id))
@@ -220,6 +242,18 @@ export function ExpenseForm({ initialData, triggerButton, open: controlledOpen, 
       if (validSplits.length === 0) {
         setSplitError("Select at least one funding source with an amount > 0.")
         return
+      }
+      for (const split of validSplits) {
+        if (split.savingId !== "base_cash") {
+          const maxAvail = getAvailableBalance(split.savingId)
+          if (safeNumber(split.amount) > maxAvail + 0.01) {
+            const savingName = savings.find((s) => s.id === split.savingId)?.name || "Selected saving"
+            setSplitError(
+              `${savingName} only has ₹${formatCurrency(maxAvail)} available — cannot tag ₹${formatCurrency(split.amount)}.`
+            )
+            return
+          }
+        }
       }
       if (Math.abs(splitTotal - values.amount) >= 0.01) {
         setSplitError(
@@ -394,51 +428,67 @@ export function ExpenseForm({ initialData, triggerButton, open: controlledOpen, 
                 )}
 
                 <div className="space-y-2">
-                  {fundingSplits.map((split, idx) => (
-                    <div key={`${split.savingId}-${idx}`} className="flex items-center gap-2">
-                      <Select
-                        value={split.savingId}
-                        onValueChange={(val: string) => updateSplitRow(idx, { savingId: val })}
-                      >
-                        <SelectTrigger className="flex-1 h-9 text-xs">
-                          <SelectValue placeholder="Select source" />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {availableOptions
-                            .filter((opt) => opt.id === split.savingId || !usedSavingIds.has(opt.id))
-                            .map((opt) => (
-                              <SelectItem key={opt.id} value={opt.id} className="text-xs">
-                                {opt.label}
-                              </SelectItem>
-                            ))}
-                        </SelectContent>
-                      </Select>
+                  {fundingSplits.map((split, idx) => {
+                    const maxAvail = getAvailableBalance(split.savingId)
+                    const exceedsBalance =
+                      split.savingId !== "base_cash" && safeNumber(split.amount) > maxAvail + 0.01
 
-                      <Input
-                        type="number"
-                        min={0}
-                        step="any"
-                        className="w-28 h-9 text-xs text-right"
-                        value={split.amount}
-                        onChange={(e) =>
-                          updateSplitRow(idx, { amount: safeNumber(e.target.value) })
-                        }
-                      />
+                    return (
+                      <div key={`${split.savingId}-${idx}`} className="space-y-1">
+                        <div className="flex items-center gap-2">
+                          <Select
+                            value={split.savingId}
+                            onValueChange={(val: string) => updateSplitRow(idx, { savingId: val })}
+                          >
+                            <SelectTrigger className="flex-1 h-9 text-xs">
+                              <SelectValue placeholder="Select source" />
+                            </SelectTrigger>
+                            <SelectContent>
+                              {availableOptions
+                                .filter((opt) => opt.id === split.savingId || !usedSavingIds.has(opt.id))
+                                .map((opt) => (
+                                  <SelectItem key={opt.id} value={opt.id} className="text-xs">
+                                    {opt.label}
+                                  </SelectItem>
+                                ))}
+                            </SelectContent>
+                          </Select>
 
-                      {fundingSplits.length > 1 && (
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon"
-                          className="h-8 w-8 shrink-0 text-muted-foreground hover:text-destructive"
-                          onClick={() => removeSplitRow(idx)}
-                          title="Remove source"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </Button>
-                      )}
-                    </div>
-                  ))}
+                          <Input
+                            type="number"
+                            min={0}
+                            max={maxAvail !== Infinity ? maxAvail : undefined}
+                            step="any"
+                            className={`w-28 h-9 text-xs text-right ${
+                              exceedsBalance ? "border-destructive focus-visible:ring-destructive" : ""
+                            }`}
+                            value={split.amount}
+                            onChange={(e) =>
+                              updateSplitRow(idx, { amount: safeNumber(e.target.value) })
+                            }
+                          />
+
+                          {fundingSplits.length > 1 && (
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon"
+                              className="h-8 w-8 shrink-0 text-muted-foreground hover:text-destructive"
+                              onClick={() => removeSplitRow(idx)}
+                              title="Remove source"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </Button>
+                          )}
+                        </div>
+                        {exceedsBalance && (
+                          <p className="text-[11px] font-medium text-destructive">
+                            Exceeds available balance (₹{formatCurrency(maxAvail)})
+                          </p>
+                        )}
+                      </div>
+                    )
+                  })}
                 </div>
 
                 <div className="flex items-center justify-between pt-1 gap-2">

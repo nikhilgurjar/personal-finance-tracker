@@ -12,7 +12,8 @@ import { ExpenseForm } from "@/components/forms/expense-form"
 import { useFinanceData, Expense } from "@/hooks/use-finance-data"
 import { safeNumber, formatCurrency } from "@/lib/utils"
 import { useState, useEffect } from "react"
-import { Trash2, Edit2, Plus, TrendingDown, ArrowUpDown, ChevronLeft, ChevronRight } from "lucide-react"
+import { Trash2, Edit2, Plus, TrendingDown, ArrowUpDown } from "lucide-react"
+import { TablePagination } from "@/components/dashboard/table-pagination"
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, Cell } from "recharts"
 import { StatementImportWizard } from "@/components/forms/statement-import/wizard"
 import {
@@ -28,7 +29,17 @@ import { Input } from "@/components/ui/input"
 const COLORS = ["#3b82f6", "#0ea5e9", "#6366f1", "#06b6d4", "#14b8a6", "#a855f7", "#ec4899"]
 
 export default function ExpensesPage() {
-  const { expenses, accounts, deleteExpense, isDemo } = useFinanceData()
+  const {
+    expenses,
+    accounts,
+    deleteExpense,
+    isDemo,
+    expensesTotalCount,
+    hasMoreExpenses,
+    isLoadingMoreExpenses,
+    ensureExpensesLoaded,
+    loadAllExpenses,
+  } = useFinanceData()
   const [editingExpense, setEditingExpense] = useState<Expense | null>(null)
   const [formOpen, setFormOpen] = useState(false)
   const [accountFilter, setAccountFilter] = useState("all")
@@ -39,7 +50,18 @@ export default function ExpensesPage() {
   const [sortBy, setSortBy] = useState<"date" | "category" | "amount">("date")
   const [sortOrder, setSortOrder] = useState<"asc" | "desc">("desc")
   const [currentPage, setCurrentPage] = useState(1)
-  const rowsPerPage = 5
+  const [rowsPerPage, setRowsPerPage] = useState(5)
+
+  const handlePageChange = (nextPage: number) => {
+    setCurrentPage(nextPage)
+    ensureExpensesLoaded(nextPage * rowsPerPage)
+  }
+
+  const handleRowsPerPageChange = (nextSize: number) => {
+    setRowsPerPage(nextSize)
+    setCurrentPage(1)
+    ensureExpensesLoaded(nextSize)
+  }
 
   // Smart Fund prefill: reads sessionStorage set by the Goals page Smart Fund flow
   useEffect(() => {
@@ -389,7 +411,12 @@ export default function ExpensesPage() {
                       return sortOrder === "asc" ? comparison : -comparison
                     })
 
-                  const totalPages = Math.ceil(filteredAndSortedExpenses.length / rowsPerPage)
+                  const isFiltered = accountFilter !== "all" || categoryFilter !== "all" || searchTerm.trim() !== ""
+                  const effectiveTotalItems =
+                    !isFiltered && expensesTotalCount !== null
+                      ? Math.max(expensesTotalCount, filteredAndSortedExpenses.length)
+                      : filteredAndSortedExpenses.length
+                  const totalPages = Math.ceil(effectiveTotalItems / rowsPerPage)
                   const paginatedExpenses = filteredAndSortedExpenses.slice(
                     (currentPage - 1) * rowsPerPage,
                     currentPage * rowsPerPage
@@ -407,8 +434,19 @@ export default function ExpensesPage() {
 
                   if (filteredAndSortedExpenses.length === 0) {
                     return (
-                      <div className="text-center py-10">
+                      <div className="text-center py-10 space-y-2">
                         <p className="text-sm text-slate-400 font-medium">No transactions match the filters.</p>
+                        {hasMoreExpenses && isFiltered && (
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            disabled={isLoadingMoreExpenses}
+                            onClick={loadAllExpenses}
+                            className="text-xs"
+                          >
+                            {isLoadingMoreExpenses ? "Loading..." : "Load all records to search everything"}
+                          </Button>
+                        )}
                       </div>
                     )
                   }
@@ -515,32 +553,18 @@ export default function ExpensesPage() {
                       </div>
 
                       {/* Pagination Controls */}
-                      {totalPages > 1 && (
-                        <div className="flex items-center justify-between px-2 py-1 text-xs">
-                          <p className="text-muted-foreground font-semibold">
-                            Showing {(currentPage - 1) * rowsPerPage + 1}–{Math.min(currentPage * rowsPerPage, filteredAndSortedExpenses.length)} of {filteredAndSortedExpenses.length} entries
-                          </p>
-                          <div className="flex items-center gap-1">
-                            <Button
-                              variant="outline"
-                              size="icon-xs"
-                              disabled={currentPage === 1}
-                              onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-                            >
-                              <ChevronLeft className="h-3.5 w-3.5" />
-                            </Button>
-                            <span className="font-bold px-2">{currentPage} / {totalPages}</span>
-                            <Button
-                              variant="outline"
-                              size="icon-xs"
-                              disabled={currentPage === totalPages}
-                              onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
-                            >
-                              <ChevronRight className="h-3.5 w-3.5" />
-                            </Button>
-                          </div>
-                        </div>
-                      )}
+                      <TablePagination
+                        currentPage={currentPage}
+                        totalPages={totalPages}
+                        rowsPerPage={rowsPerPage}
+                        totalItems={effectiveTotalItems}
+                        hasMore={hasMoreExpenses}
+                        isLoadingMore={isLoadingMoreExpenses}
+                        isFiltered={isFiltered}
+                        onPageChange={handlePageChange}
+                        onRowsPerPageChange={handleRowsPerPageChange}
+                        onLoadAll={loadAllExpenses}
+                      />
                     </div>
                   )
                 })()}
